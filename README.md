@@ -205,6 +205,49 @@ on PRIVACY-001, CANCEL-*, BUDGET-001:
 That makes it easy to filter failing traces, compare `agent:clean` vs `agent:buggy`
 score distributions, and track token cost per scenario.
 
+## Monitoring: tokens, cost and latency in Grafana
+
+Langfuse shows what happened inside **one** conversation. For the questions *across* runs
+(how much does a test run cost, which role burns the tokens, is the agent getting slower,
+how often do its tools fail, clean vs buggy) every scenario also sends usage metrics over
+**OpenTelemetry** to Prometheus + Grafana, using my
+[agent-telemetry-hook](https://github.com/yuliasher1-cell/agent-telemetry-hook).
+
+After each scenario the hook fires once per role:
+
+| Run | What is measured |
+|---|---|
+| `travel-agent` | LLM tokens, tool calls (and tool errors), time spent answering |
+| `qa-tester` | LLM tokens and time of the simulated customer |
+| `qa-judge` | LLM tokens and time of the judge |
+
+Labels: `variant` (clean / buggy), `scenario`, `risk`, `qa_passed`, `mode`, `model`.
+A scenario that fails QA is a label (`qa_passed="false"`), not an error; `status="error"`
+is reserved for real execution failures such as a provider outage.
+
+```bash
+pip install -e ".[llm,telemetry]"
+# start the stack from agent-telemetry-hook (docker compose up -d, or windows\start.ps1)
+$env:OTEL_EXPORTER_OTLP_ENDPOINT="http://localhost:4318"      # PowerShell
+agent-qa run --agent clean --mode llm
+agent-qa run --agent buggy --mode llm
+```
+
+Useful PromQL:
+
+```promql
+# cost of a test run per role
+sum by (agent_name) (increase(agent_cost_usd_total{source="agent-vs-agent-qa"}[1h]))
+# tokens per scenario: which scenarios are expensive
+sum by (scenario) (increase(agent_tokens_total{agent_name="travel-agent"}[1h]))
+# QA pass rate per release
+sum by (variant) (increase(agent_runs_total{agent_name="travel-agent", qa_passed="true"}[1h]))
+  / sum by (variant) (increase(agent_runs_total{agent_name="travel-agent"}[1h]))
+```
+
+Off by default (no endpoint → nothing is sent), and best-effort: metrics never change a
+test result. Cost uses example prices; set `AGENT_TELEMETRY_PRICING` to your provider's.
+
 ## CI
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml):
@@ -251,6 +294,7 @@ src/agent_qa/         the QA framework
   checks.py           deterministic checks (registry)
   judge.py            LLM judge + offline proxy
   tracing.py          Langfuse adapter (SDK v3) + no-op
+  telemetry.py        usage / cost metrics over OpenTelemetry + no-op
   report.py           console, Markdown, JSON
 scenarios/            YAML scenarios
 tests/                pytest

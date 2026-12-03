@@ -129,6 +129,10 @@ class LLMClient:
             if extra.get("extra_content") is not None:  # message-level provider extras
                 out["extra_content"] = extra["extra_content"]
             usage = resp.usage
+            if usage:  # -> OpenTelemetry metrics (no-op unless enabled)
+                from agent_qa import telemetry
+
+                telemetry.record_llm(self.role, self.model, usage.prompt_tokens, usage.completion_tokens)
             gen.update(
                 output=out,
                 usage_details={"input": usage.prompt_tokens, "output": usage.completion_tokens}

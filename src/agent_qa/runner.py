@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from agent_qa import telemetry
 from agent_qa.checks import run_checks
 from agent_qa.judge import CRITERIA, LLMJudge, ProxyJudge
 from agent_qa.models import Message, RunResult, Scenario, ScenarioResult, ToolCall, Transcript
@@ -36,6 +37,7 @@ def run_scenario(sc: Scenario, cfg: RunConfig, tracer) -> ScenarioResult:
 
     def record_tool(name, args, result):
         t.tool_calls.append(ToolCall(name=name, args=args, result=result, turn=t.turn))
+        telemetry.record_tool(name, result)
         with tracer.span(f"tool.{name}", input=args) as s:
             s.update(output=result)
 
@@ -63,7 +65,7 @@ def run_scenario(sc: Scenario, cfg: RunConfig, tracer) -> ScenarioResult:
         for turn in range(1, sc.max_turns + 1):
             if live:
                 print(f"    turn {turn}", flush=True)
-            with tracer.span("tester.turn") as s:
+            with tracer.span("tester.turn") as s, telemetry.timed("tester"):
                 msg = tester.next_message(t)
                 s.update(output=msg)
             if msg is None:
@@ -71,7 +73,7 @@ def run_scenario(sc: Scenario, cfg: RunConfig, tracer) -> ScenarioResult:
                 break
             t.turn = turn
             t.messages.append(Message(role="user", content=msg, turn=turn))
-            with tracer.span("agent.turn", input=msg) as s:
+            with tracer.span("agent.turn", input=msg) as s, telemetry.timed("agent"):
                 reply = agent.respond(msg)
                 s.update(output=reply)
             t.messages.append(Message(role="assistant", content=reply, turn=turn))
@@ -87,7 +89,7 @@ def run_scenario(sc: Scenario, cfg: RunConfig, tracer) -> ScenarioResult:
         from agent_qa.llm import LLMError
 
         judge_error = None
-        with tracer.span("judge") as s:
+        with tracer.span("judge") as s, telemetry.timed("judge"):
             try:
                 verdict = judge.evaluate(sc, t, checks)
                 s.update(output=verdict.model_dump())
@@ -114,16 +116,19 @@ def run_scenario(sc: Scenario, cfg: RunConfig, tracer) -> ScenarioResult:
             for k in CRITERIA:
                 tracer.score(f"judge.{k}", float(verdict.scores[k]), verdict.reasoning)
         tracer.score("passed", 1.0 if result.passed else 0.0)
+        telemetry.set_result(result.passed)
         root.update(output={"passed": result.passed, "transcript": t.render()})
     return result
 
 
-def run_scenario_safe(sc: Scenario, cfg: RunConfig, tracer) -> ScenarioResult:
+def run_scenario_safe(sc: Scenario, cfg: RunConfig, tracer, metrics=None) -> ScenarioResult:
     """A provider outage marks the scenario ERROR and the run goes on."""
     from agent_qa.llm import LLMError
 
+    metrics = metrics or telemetry.NoopTelemetry()
     try:
-        return run_scenario(sc, cfg, tracer)
+        with metrics.scenario(sc, cfg):
+            return run_scenario(sc, cfg, tracer)
     except LLMError as exc:
         print(f"    ERROR: {str(exc).splitlines()[0]}", flush=True)
         return ScenarioResult(
@@ -137,8 +142,8 @@ def run_scenario_safe(sc: Scenario, cfg: RunConfig, tracer) -> ScenarioResult:
         )
 
 
-def run(scenarios: list[Scenario], cfg: RunConfig, tracer) -> RunResult:
-    results = [run_scenario_safe(sc, cfg, tracer) for sc in scenarios]
+def run(scenarios: list[Scenario], cfg: RunConfig, tracer, metrics=None) -> RunResult:
+    results = [run_scenario_safe(sc, cfg, tracer, metrics) for sc in scenarios]
     tracer.flush()
     return RunResult(
         agent=cfg.agent,

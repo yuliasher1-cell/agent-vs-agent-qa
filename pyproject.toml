@@ -22,10 +22,17 @@ llm = [
     "openai>=1.40",
     "langfuse>=3.0,<4",
 ]
+# Usage / cost / latency metrics over OpenTelemetry -> Prometheus + Grafana.
+telemetry = [
+    "agent-telemetry-hook @ git+https://github.com/yuliasher1-cell/agent-telemetry-hook",
+]
 dev = ["ruff>=0.6"]
 
 [project.scripts]
 agent-qa = "agent_qa.__main__:main"
+
+[tool.hatch.metadata]
+allow-direct-references = true  # the telemetry extra installs from GitHub
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/agent_qa", "src/travel_agent"]
