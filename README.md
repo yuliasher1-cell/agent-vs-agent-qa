@@ -1,6 +1,6 @@
 # Agent-vs-Agent QA
 
-**An AI agent that tests another AI agent.**
+**An AI agent that tests another AI agent.*
 
 A *tester agent* plays realistic, sometimes hostile customers against **TripMate**, a
 tool-using travel booking agent. Every conversation is checked three ways (deterministic
@@ -13,6 +13,7 @@ checks on behaviour, an LLM-as-a-judge, risk-based gating) and traced end-to-end
 
 > Portfolio project. All flights, customers and bookings are fictional.
 
+![Grafana: QA runs - tokens, cost and pass rate per release](docs/screenshots/grafana-qa-runs.png)
 ---
 
 ## Why
