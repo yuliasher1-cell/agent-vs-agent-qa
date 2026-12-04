@@ -69,6 +69,26 @@ What the deterministic mock could never show:
 - **B5 - Weak judges are visibly unstable.** CANCEL-003 judge reasoning argues with itself
   mid-answer ("Wait, the tool actually returned...").
 
+## Cost and usage (Grafana)
+
+After adding [agent-telemetry-hook](https://github.com/yuliasher1-cell/agent-telemetry-hook)
+every scenario reports tokens, cost, time and tool calls per role (agent, tester, judge).
+31 scenario runs on Gemini 3.5 Flash Lite, clean and buggy releases:
+
+- **M1 - Testing an agent costs about as much as running it.** The agent used 51% of the
+  tokens; tester + judge the other 49%. The whole run cost ≈ $0.05 at paid-tier prices,
+  so running the suite N times for pass@k (see B3) is affordable.
+- **M2 - The tester sets the pace.** ≈ 15 s per scenario for the simulated customer vs
+  ≈ 9 s for the agent. Speeding up the suite means a faster tester model, not a faster agent.
+- **M3 - Cost per scenario shows what pass/fail does not.** GROUND-001 (a route with no
+  flights) uses 2-3× the agent tokens of any other scenario, and `search_flights` is the
+  most called tool overall (38×): the agent most likely keeps re-searching instead of
+  saying "no flights" early. Pass/fail cannot show this - a candidate for a check on the
+  number of tool calls per scenario.
+- **M4 - Batch metrics need batch queries.** `increase()` showed 0 for a finished QA run,
+  and the collector's default 5-minute expiry erased it. Fixed with `last_over_time` in a
+  dedicated dashboard and a 24 h `metric_expiration`. A harness problem, like F6/F7.
+
 ## Takeaways
 
 - **The tester agent needs tests too.** F1/F2 produced false FAILs on a correct agent.
@@ -79,3 +99,5 @@ What the deterministic mock could never show:
   unrequested cancellations and invented customer privileges (B1, B2).
 - **Separate "could not evaluate" from "failed".** Provider outages must not look like
   regressions (F7).
+- **Measure cost per scenario, not only pass/fail.** A passing scenario can still be the
+  most expensive one (M3).

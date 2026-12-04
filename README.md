@@ -229,25 +229,45 @@ is reserved for real execution failures such as a provider outage.
 ```bash
 pip install -e ".[llm,telemetry]"
 # start the stack from agent-telemetry-hook (docker compose up -d, or windows\start.ps1)
-$env:OTEL_EXPORTER_OTLP_ENDPOINT="http://localhost:4318"      # PowerShell
+# .env:  OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+#        AGENT_TELEMETRY_PRICING=pricing.json
 agent-qa run --agent clean --mode llm
 agent-qa run --agent buggy --mode llm
 ```
 
-Useful PromQL:
+The screenshot above is the **Agent QA runs** dashboard from agent-telemetry-hook.
+
+### What the numbers showed (Gemini 3.5 Flash Lite in all three roles)
+
+| | |
+|---|---|
+| **A test run is cheap** | 31 scenario runs, 255 LLM calls, 189K tokens: **≈ $0.05** in total, ≈ $0.0016 per scenario (paid-tier prices from [`pricing.json`](pricing.json); the free tier cost nothing) |
+| **Half the spend is the agent, not the QA** | travel-agent 97K tokens / $0.024 · tester 60K / $0.016 · judge 32K / $0.010 |
+| **The tester is the slowest role** | ≈ 15 s per scenario vs ≈ 9 s for the agent and ≈ 5 s for the judge: a multi-turn customer costs more wall time than the agent it tests |
+| **GROUND-001 is the outlier** | 26K agent tokens, 2-3× any other scenario. It is the route with no flights, and `search_flights` is the most called tool (38×): the agent most likely keeps re-searching. Visible only in cost per scenario, not in pass/fail |
+| **Releases separate clearly** | QA pass rate clean **92.9%** vs buggy **41.2%** |
+
+### Batch runs and Prometheus
+
+A QA suite is a batch job: every label set (scenario × release × role) gets one increment
+per run, and `increase()` / `rate()` treat the first sample of a counter as the baseline,
+so they show **0**. Read the accumulated values instead, as the QA dashboard does:
 
 ```promql
-# cost of a test run per role
-sum by (agent_name) (increase(agent_cost_usd_total{source="agent-vs-agent-qa"}[1h]))
-# tokens per scenario: which scenarios are expensive
-sum by (scenario) (increase(agent_tokens_total{agent_name="travel-agent"}[1h]))
+# cost per role
+sum by (agent_name) (last_over_time(agent_cost_usd_total{source="agent-vs-agent-qa"}[1h]))
+# agent tokens per scenario: which scenarios are expensive
+sum by (scenario) (last_over_time(agent_tokens_total{agent_name="travel-agent"}[1h]))
 # QA pass rate per release
-sum by (variant) (increase(agent_runs_total{agent_name="travel-agent", qa_passed="true"}[1h]))
-  / sum by (variant) (increase(agent_runs_total{agent_name="travel-agent"}[1h]))
+sum by (variant) (last_over_time(agent_runs_total{agent_name="travel-agent", qa_passed="true"}[1h]))
+  / sum by (variant) (last_over_time(agent_runs_total{agent_name="travel-agent"}[1h]))
 ```
 
+The collector keeps idle series for 24 h (`metric_expiration`); its default of 5 minutes
+made a finished run disappear from Prometheus.
+
 Off by default (no endpoint → nothing is sent), and best-effort: metrics never change a
-test result. Cost uses example prices; set `AGENT_TELEMETRY_PRICING` to your provider's.
+test result.
 
 ## CI
 
